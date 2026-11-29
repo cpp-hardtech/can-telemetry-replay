@@ -325,8 +325,24 @@ void write_raw_value(const Signal& signal, std::uint64_t raw) {
     }
 }
 
+void write_csv_row(const std::array<std::string_view, 6>& fields, const Signal& signal,
+                   std::uint64_t raw, std::string_view scaled = {}, std::string_view unit = {}) {
+    for (const auto field : fields) {
+        write_csv_string(field);
+        std::cout.put(',');
+    }
+    if (scaled.empty()) {
+        write_raw_value(signal, raw);
+    } else {
+        std::cout << scaled;
+    }
+    std::cout.put(',');
+    write_csv_string(unit);
+    std::cout.put('\n');
+}
+
 void print_packet(const Database& db, const can::frame_packet& packet,
-                  const IdentifierFilter& identifiers) {
+                  const IdentifierFilter& identifiers, bool csv) {
     if (packet.empty()) {
         return;
     }
@@ -343,6 +359,7 @@ void print_packet(const Database& db, const can::frame_packet& packet,
         const auto id_text = id.str();
         const auto stamp_ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(stamp.time_since_epoch()).count();
+        const auto stamp_text = std::to_string(stamp_ms);
         const bool show_common = can::use_non_muxed(frame);
         msg.decode_signals(frame.data, values);
         for (std::size_t i = 0; i < msg.signals.size(); ++i) {
@@ -351,9 +368,14 @@ void print_packet(const Database& db, const can::frame_packet& packet,
                 (!show_common && !signal.is_selector() && signal.conditions.empty())) {
                 continue;
             }
-            std::cout << stamp_ms << ' ' << id_text << ' ' << msg.name << '.' << signal.name << '=';
-            write_raw_value(signal, *values[i]);
-            std::cout << '\n';
+            if (csv) {
+                write_csv_row({stamp_text, "ms", "", id_text, msg.name, signal.name},
+                              signal, *values[i]);
+            } else {
+                std::cout << stamp_text << ' ' << id_text << ' ' << msg.name << '.' << signal.name << '=';
+                write_raw_value(signal, *values[i]);
+                std::cout << '\n';
+            }
         }
     }
 }
@@ -452,7 +474,7 @@ void replay(const Database& db, const char* path, bool physical, bool candump, b
             std::copy_n(data.begin(), count, frame.data);
             const auto packet = transcoder->transcode(
                 can::can_time{std::chrono::milliseconds{milliseconds}}, frame);
-            print_packet(db, packet, identifiers);
+            print_packet(db, packet, identifiers, csv);
             continue;
         }
         if (it == db.messages.end() || (!identifiers.empty() && !identifiers.contains(id)) ||
@@ -478,29 +500,21 @@ void replay(const Database& db, const char* path, bool physical, bool candump, b
                 unit = signal.scaling->unit;
             }
             if (csv) {
-                const std::array<std::string_view, 6> fields{
-                    stamp_text, candump ? "s" : "ms", interface_name, id_text, msg.name,
-                    signal.name};
-                for (const auto field : fields) {
-                    write_csv_string(field);
-                    std::cout.put(',');
-                }
-            } else {
-                std::cout << stamp_text;
-                if (candump) {
-                    std::cout << ' ' << interface_name;
-                }
-                std::cout << ' ' << id_text << ' ' << msg.name << '.' << signal.name << '=';
+                write_csv_row({stamp_text, candump ? "s" : "ms", interface_name, id_text,
+                               msg.name, signal.name}, signal, raw, value, unit);
+                continue;
             }
+            std::cout << stamp_text;
+            if (candump) {
+                std::cout << ' ' << interface_name;
+            }
+            std::cout << ' ' << id_text << ' ' << msg.name << '.' << signal.name << '=';
             if (!value.empty()) {
                 std::cout << value;
             } else {
                 write_raw_value(signal, raw);
             }
-            if (csv) {
-                std::cout.put(',');
-                write_csv_string(unit);
-            } else if (!unit.empty()) {
+            if (!unit.empty()) {
                 std::cout << ' ' << unit;
             }
             std::cout << '\n';
@@ -510,7 +524,7 @@ void replay(const Database& db, const char* path, bool physical, bool candump, b
         fail("could not read frame log");
     }
     if (transcoder) {
-        print_packet(db, transcoder->drain(), identifiers);
+        print_packet(db, transcoder->drain(), identifiers, csv);
     }
 }
 
@@ -520,7 +534,7 @@ int main(int argc, char* argv[]) {
     constexpr auto usage =
         "Usage: can-telemetry-replay [--physical] [--candump] [--csv] [--id HEX]... "
         "[--interface IFACE]... <database.dbc> <frames.log>\n"
-        "       can-telemetry-replay --aggregate [--id HEX]... <database.dbc> <frames.log>\n"
+        "       can-telemetry-replay --aggregate [--csv] [--id HEX]... <database.dbc> <frames.log>\n"
         "Use three hex digits for a standard ID and eight for an extended ID.\n"
         "--interface requires --candump.\n"
         "Pass - as <frames.log> to read from standard input.\n";
@@ -571,7 +585,7 @@ int main(int argc, char* argv[]) {
             break;
         }
     }
-    if (argc != input + 2 || (aggregate && (physical || candump || csv))) {
+    if (argc != input + 2 || (aggregate && (physical || candump))) {
         std::cerr << usage;
         return 2;
     }

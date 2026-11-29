@@ -132,6 +132,11 @@ Aggregate replay uses the three-column log and prints raw integer values.
 It supports a single, non-nested multiplexor per message. A filter supplied
 with `--id` selects results after the aggregation windows have been assembled.
 
+Add `--csv` with `--aggregate` to export those results using the same CSV
+columns as per-frame replay. The timestamp is the window closing time in
+milliseconds, `value` is the raw integer result, and the interface and unit
+columns are empty.
+
 For a multiplexed message, the latest frame carries the common signals.
 When timestamps tie, the later input record supplies those values.
 
