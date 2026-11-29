@@ -13,4 +13,4 @@ adding replay tests so they run without a CAN device.
 ## License
 
 Contributions are licensed under the terms in [LICENSE](LICENSE). Preserve the
-attribution and notices in [NOTICE](NOTICE) and [LICENSES](LICENSES/).
+attribution and notices in [LICENSES](LICENSES/).

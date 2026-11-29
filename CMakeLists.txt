@@ -20,9 +20,14 @@ if(BUILD_EXAMPLES)
 endif()
 
 install(TARGETS can-telemetry-replay)
-install(FILES LICENSE NOTICE LICENSES/Linux-CAN.txt DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+install(FILES LICENSE LICENSES/Linux-CAN.txt DESTINATION "${CMAKE_INSTALL_DOCDIR}")
+install(FILES NOTICE DESTINATION "${CMAKE_INSTALL_DOCDIR}" OPTIONAL)
 
 if(BUILD_TESTING)
+  add_test(NAME install-replay
+    COMMAND "${CMAKE_COMMAND}" --install "${CMAKE_CURRENT_BINARY_DIR}" --config "$<CONFIG>"
+      --prefix "${CMAKE_CURRENT_BINARY_DIR}/test-install")
+
   add_executable(dbc-records-test tests/dbc_records.cpp)
   target_link_libraries(dbc-records-test PRIVATE can_telemetry_core)
   foreach(scenario scales groups type-reference attributes)
