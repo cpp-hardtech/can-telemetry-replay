@@ -14,6 +14,7 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -33,6 +34,7 @@ using SelectorRanges = std::vector<std::pair<unsigned, unsigned>>;
 using SignalValues = std::vector<std::optional<std::uint64_t>>;
 using IdentifierFilter = std::unordered_set<std::uint32_t>;
 using InterfaceFilter = std::unordered_set<std::string_view>;
+using FrameCounts = std::map<std::pair<std::string, std::uint32_t>, std::uint64_t>;
 
 struct SelectorCondition {
     std::size_t selector;
@@ -293,6 +295,26 @@ bool is_valid_candump_timestamp(std::string_view text) {
            parse_number(fraction, subseconds, 10);
 }
 
+std::string format_identifier(std::uint32_t id) {
+    const bool extended = (id & CAN_EFF_FLAG) != 0;
+    std::ostringstream text;
+    text << std::uppercase << std::hex << std::setfill('0') << std::setw(extended ? 8 : 3)
+         << (id & CAN_EFF_MASK);
+    return text.str();
+}
+
+void print_frame_counts(const Database& db, const FrameCounts& counts) {
+    for (const auto& [key, count] : counts) {
+        const auto& [interface, id] = key;
+        const auto message = db.messages.find(id);
+        if (!interface.empty()) {
+            std::cout << interface << ' ';
+        }
+        std::cout << format_identifier(id) << ' ' << count << ' '
+                  << (message != db.messages.end() ? message->second.name : "-") << '\n';
+    }
+}
+
 std::string physical_value(double raw, const EngineeringScale& scaling) {
     const double value = std::fma(raw, scaling.factor, scaling.offset);
     if (!std::isfinite(value)) {
@@ -336,11 +358,7 @@ void print_packet(const Database& db, const can::frame_packet& packet,
             continue;
         }
         const auto& msg = db.messages.at(frame.can_id);
-        const bool extended = (frame.can_id & CAN_EFF_FLAG) != 0;
-        std::ostringstream id;
-        id << std::uppercase << std::hex << std::setfill('0') << std::setw(extended ? 8 : 3)
-           << (frame.can_id & CAN_EFF_MASK);
-        const auto id_text = id.str();
+        const auto id_text = format_identifier(frame.can_id);
         const auto stamp_ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(stamp.time_since_epoch()).count();
         const bool show_common = can::use_non_muxed(frame);
@@ -360,7 +378,7 @@ void print_packet(const Database& db, const can::frame_packet& packet,
 
 void replay(const Database& db, const char* path, bool physical, bool candump, bool csv,
             can::v2c_transcoder* transcoder, const IdentifierFilter& identifiers,
-            const InterfaceFilter& interfaces) {
+            const InterfaceFilter& interfaces, bool count_frames) {
     const bool from_stdin = std::string_view{path} == "-";
     std::ifstream file;
     if (!from_stdin) {
@@ -378,6 +396,7 @@ void replay(const Database& db, const char* path, bool physical, bool candump, b
     std::size_t line_number = 0;
     std::uint64_t last_milliseconds = 0;
     SignalValues values;
+    FrameCounts frame_counts;
     auto fail = [&](const std::string& reason) {
         throw std::runtime_error(std::string{source} + ":" + std::to_string(line_number) + ": " + reason);
     };
@@ -455,8 +474,15 @@ void replay(const Database& db, const char* path, bool physical, bool candump, b
             print_packet(db, packet, identifiers);
             continue;
         }
-        if (it == db.messages.end() || (!identifiers.empty() && !identifiers.contains(id)) ||
+        if ((!identifiers.empty() && !identifiers.contains(id)) ||
             (!interfaces.empty() && !interfaces.contains(interface_name))) {
+            continue;
+        }
+        if (count_frames) {
+            ++frame_counts[{interface_name, id}];
+            continue;
+        }
+        if (it == db.messages.end()) {
             continue;
         }
         const auto& msg = it->second;
@@ -512,6 +538,9 @@ void replay(const Database& db, const char* path, bool physical, bool candump, b
     if (transcoder) {
         print_packet(db, transcoder->drain(), identifiers);
     }
+    if (count_frames) {
+        print_frame_counts(db, frame_counts);
+    }
 }
 
 }  // namespace
@@ -523,6 +552,7 @@ int main(int argc, char* argv[]) {
         "       can-telemetry-replay --aggregate [--id HEX]... <database.dbc> <frames.log>\n"
         "Use three hex digits for a standard ID and eight for an extended ID.\n"
         "--interface requires --candump.\n"
+        "Use --frame-counts for a count report by ID and recorded interface.\n"
         "Pass - as <frames.log> to read from standard input.\n";
     if (argc == 2 && std::string_view{argv[1]} == "--help") {
         std::cout << usage;
@@ -532,6 +562,7 @@ int main(int argc, char* argv[]) {
     bool candump = false;
     bool csv = false;
     bool aggregate = false;
+    bool count_frames = false;
     IdentifierFilter identifiers;
     InterfaceFilter interfaces;
     int input = 1;
@@ -545,6 +576,8 @@ int main(int argc, char* argv[]) {
             csv = true;
         } else if (option == "--aggregate" && !aggregate) {
             aggregate = true;
+        } else if (option == "--frame-counts" && !count_frames) {
+            count_frames = true;
         } else if (option == "--id") {
             if (++input == argc) {
                 std::cerr << usage;
@@ -579,11 +612,15 @@ int main(int argc, char* argv[]) {
         std::cerr << "--interface requires --candump\n";
         return 2;
     }
+    if (count_frames && (physical || csv || aggregate)) {
+        std::cerr << "--frame-counts cannot be combined with --physical, --csv, or --aggregate\n";
+        return 2;
+    }
     try {
         can::v2c_transcoder transcoder{};
         auto* aggregator = aggregate ? &transcoder : nullptr;
         replay(load_database(argv[input], aggregator), argv[input + 1], physical, candump, csv,
-               aggregator, identifiers, interfaces);
+               aggregator, identifiers, interfaces, count_frames);
         if (!std::cout.flush()) {
             throw std::runtime_error("could not write replay output");
         }
