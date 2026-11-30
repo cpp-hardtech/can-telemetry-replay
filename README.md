@@ -104,6 +104,27 @@ a candump capture while exporting it to CSV.
 gzip -dc capture.log.gz | ./build/can-telemetry-replay --candump --csv example/example.dbc -
 ```
 
+## Count frames in a recorded log
+
+```sh
+./build/can-telemetry-replay --frame-counts example/example.dbc example/replay.log
+```
+
+```text
+003 2 GPSAltitude
+007 1 PowerState
+101 1 -
+```
+
+Each line contains the CAN ID, frame count, and DBC message name. A `-` marks an
+ID absent from the DBC. Standard and extended IDs are counted separately. With
+`--candump`, the report groups counts by recorded interface and prints that name
+in the first column. The report is sorted by interface and numeric ID, with
+standard IDs before extended IDs for each interface.
+
+Use `--id` or `--interface` to narrow the report, and `-` as the log path to read
+from standard input. Counts are written after the entire log passes validation.
+
 ## Aggregate a recorded log
 
 ```sh

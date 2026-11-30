@@ -36,6 +36,15 @@ set(first_standard "0 123 StandardReading.Value=5\n")
 set(last_standard "3 123 StandardReading.Value=9\n")
 set(extended "2 00000123 ExtendedReading.Value=7\n")
 
+expect_replay("Count frames including identifiers missing from the DBC" 0
+  "003 2 GPSAltitude\n007 1 PowerState\n101 1 -\n" "^$"
+  --frame-counts "${EXAMPLES}/example.dbc" "${EXAMPLES}/replay.log")
+expect_replay("Select only an unknown identifier when counting frames" 0 "101 1 -\n" "^$"
+  --frame-counts --id 101 "${EXAMPLES}/example.dbc" "${EXAMPLES}/replay.log")
+expect_replay("Count standard and extended identifiers separately" 0
+  "123 2 StandardReading\n00000123 1 ExtendedReading\n" "^$"
+  --frame-counts --id 123 --id 00000123 "${dbc}" "${log}")
+
 expect_replay("Standard ID" 0 "${first_standard}${last_standard}" "^$"
   --id 123 "${dbc}" "${log}")
 expect_replay("Extended ID with same numeric value" 0 "${extended}" "^$"
@@ -62,11 +71,32 @@ expect_replay("Candump interface and ID filters with physical CSV output" 0
 expect_replay("CSV without matching interfaces" 0 "${csv_header}" "^$"
   --candump --interface can9 --csv "${dbc}" "${candump_log}")
 
+expect_replay("Count frames separately for each recorded interface" 0
+  "can0 123 1 StandardReading\ncan1 123 1 StandardReading\ncan1 00000123 1 ExtendedReading\ncan2 123 1 StandardReading\n"
+  "^$" --frame-counts --candump "${dbc}" "${candump_log}")
+expect_replay("Combine frame count interface and ID filters" 0 "can1 123 1 StandardReading\n" "^$"
+  --frame-counts --candump --interface can1 --id 123 "${dbc}" "${candump_log}")
+expect_replay("No matching frame counts" 0 "" "^$"
+  --frame-counts --candump --interface can9 "${dbc}" "${candump_log}")
+execute_process(COMMAND "${REPLAY}" --frame-counts --candump --interface can1 --id 123 "${dbc}" -
+  INPUT_FILE "${candump_log}"
+  RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors TIMEOUT 3
+)
+if(NOT result STREQUAL "0" OR NOT output STREQUAL "can1 123 1 StandardReading\n"
+   OR NOT errors STREQUAL "")
+  message(FATAL_ERROR "Unexpected frame counts from stdin (exit ${result})\n${output}${errors}")
+endif()
+
 set(candump_short_log "${CMAKE_CURRENT_BINARY_DIR}/interface-filter-short-frame.log")
 file(WRITE "${candump_short_log}" "(2.000000) can2 124#01\n")
 expect_replay("Invalid payload length on an unselected interface" 1 ""
   "interface-filter-short-frame[.]log:1: expected 2 payload bytes"
   --candump --interface can1 "${dbc}" "${candump_short_log}")
+set(count_short_log "${CMAKE_CURRENT_BINARY_DIR}/count-short-frame.log")
+file(WRITE "${count_short_log}" "(2.000000) can1 123#05\n(2.000001) can2 124#01\n")
+expect_replay("Frame counts validate an unselected frame before writing the report" 1 ""
+  "count-short-frame[.]log:2: expected 2 payload bytes"
+  --frame-counts --candump --interface can1 "${dbc}" "${count_short_log}")
 expect_replay("Interface requires candump input" 2 "" "--interface requires --candump"
   --interface can1 "${dbc}" "${log}")
 expect_replay("Interface name must be one token" 2 "" "invalid interface name for --interface"
@@ -90,3 +120,7 @@ foreach(invalid_id IN ITEMS 23 800 20000000 GGG)
   expect_replay("Invalid ID ${invalid_id}" 2 "" "." --id "${invalid_id}" "${dbc}" "${log}")
 endforeach()
 expect_replay("Missing ID operand" 2 "" "." --id)
+foreach(other_mode IN ITEMS --physical --csv --aggregate)
+  expect_replay("Frame counts with ${other_mode}" 2 "" "--frame-counts cannot be combined"
+    --frame-counts "${other_mode}" "${dbc}" "${log}")
+endforeach()
