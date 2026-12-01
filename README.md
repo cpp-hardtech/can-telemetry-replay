@@ -125,6 +125,11 @@ standard IDs before extended IDs for each interface.
 Use `--id` or `--interface` to narrow the report, and `-` as the log path to read
 from standard input. Counts are written after the entire log passes validation.
 
+Add `--csv` to export the same counts with the columns
+`interface,can_id,count,message`. The interface is empty for three-column logs,
+and the message is empty for IDs absent from the DBC. An empty selection writes
+only the header.
+
 ## Aggregate a recorded log
 
 ```sh

@@ -303,18 +303,6 @@ std::string format_identifier(std::uint32_t id) {
     return text.str();
 }
 
-void print_frame_counts(const Database& db, const FrameCounts& counts) {
-    for (const auto& [key, count] : counts) {
-        const auto& [interface, id] = key;
-        const auto message = db.messages.find(id);
-        if (!interface.empty()) {
-            std::cout << interface << ' ';
-        }
-        std::cout << format_identifier(id) << ' ' << count << ' '
-                  << (message != db.messages.end() ? message->second.name : "-") << '\n';
-    }
-}
-
 std::string physical_value(double raw, const EngineeringScale& scaling) {
     const double value = std::fma(raw, scaling.factor, scaling.offset);
     if (!std::isfinite(value)) {
@@ -337,6 +325,32 @@ void write_csv_string(std::string_view value) {
         std::cout.put(character);
     }
     std::cout.put('"');
+}
+
+void print_frame_counts(const Database& db, const FrameCounts& counts, bool csv) {
+    if (csv) {
+        std::cout << "interface,can_id,count,message\n";
+    }
+    for (const auto& [key, count] : counts) {
+        const auto& [interface, id] = key;
+        const auto message = db.messages.find(id);
+        const auto name = message != db.messages.end()
+            ? std::string_view{message->second.name} : std::string_view{};
+        const auto id_text = format_identifier(id);
+        if (csv) {
+            write_csv_string(interface);
+            std::cout.put(',');
+            write_csv_string(id_text);
+            std::cout << ',' << count << ',';
+            write_csv_string(name);
+            std::cout.put('\n');
+        } else {
+            if (!interface.empty()) {
+                std::cout << interface << ' ';
+            }
+            std::cout << id_text << ' ' << count << ' ' << (name.empty() ? "-" : name) << '\n';
+        }
+    }
 }
 
 void write_raw_value(const Signal& signal, std::uint64_t raw) {
@@ -411,7 +425,7 @@ void replay(const Database& db, const char* path, bool physical, bool candump, b
     }
     std::istream& input = from_stdin ? std::cin : file;
     const char* source = from_stdin ? "stdin" : path;
-    if (csv) {
+    if (csv && !count_frames) {
         std::cout << "timestamp,timestamp_unit,interface,can_id,message,signal,value,unit\n";
     }
 
@@ -553,7 +567,7 @@ void replay(const Database& db, const char* path, bool physical, bool candump, b
         print_packet(db, transcoder->drain(), identifiers, csv);
     }
     if (count_frames) {
-        print_frame_counts(db, frame_counts);
+        print_frame_counts(db, frame_counts, csv);
     }
 }
 
@@ -564,6 +578,8 @@ int main(int argc, char* argv[]) {
         "Usage: can-telemetry-replay [--physical] [--candump] [--csv] [--id HEX]... "
         "[--interface IFACE]... <database.dbc> <frames.log>\n"
         "       can-telemetry-replay --aggregate [--csv] [--id HEX]... <database.dbc> <frames.log>\n"
+        "       can-telemetry-replay --frame-counts [--candump] [--csv] [--id HEX]... "
+        "[--interface IFACE]... <database.dbc> <frames.log>\n"
         "Use three hex digits for a standard ID and eight for an extended ID.\n"
         "--interface requires --candump.\n"
         "Use --frame-counts for a count report by ID and recorded interface.\n"
@@ -626,8 +642,8 @@ int main(int argc, char* argv[]) {
         std::cerr << "--interface requires --candump\n";
         return 2;
     }
-    if (count_frames && (physical || csv || aggregate)) {
-        std::cerr << "--frame-counts cannot be combined with --physical, --csv, or --aggregate\n";
+    if (count_frames && (physical || aggregate)) {
+        std::cerr << "--frame-counts cannot be combined with --physical or --aggregate\n";
         return 2;
     }
     try {
