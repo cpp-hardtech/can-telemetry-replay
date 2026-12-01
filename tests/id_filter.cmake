@@ -44,6 +44,10 @@ expect_replay("Select only an unknown identifier when counting frames" 0 "101 1 
 expect_replay("Count standard and extended identifiers separately" 0
   "123 2 StandardReading\n00000123 1 ExtendedReading\n" "^$"
   --frame-counts --id 123 --id 00000123 "${dbc}" "${log}")
+set(count_csv_header "interface,can_id,count,message\n")
+expect_replay("Frame counts CSV includes known and unknown identifiers" 0
+  "${count_csv_header}\"\",\"003\",2,\"GPSAltitude\"\n\"\",\"007\",1,\"PowerState\"\n\"\",\"101\",1,\"\"\n"
+  "^$" --frame-counts --csv "${EXAMPLES}/example.dbc" "${EXAMPLES}/replay.log")
 
 expect_replay("Standard ID" 0 "${first_standard}${last_standard}" "^$"
   --id 123 "${dbc}" "${log}")
@@ -78,6 +82,15 @@ expect_replay("Combine frame count interface and ID filters" 0 "can1 123 1 Stand
   --frame-counts --candump --interface can1 --id 123 "${dbc}" "${candump_log}")
 expect_replay("No matching frame counts" 0 "" "^$"
   --frame-counts --candump --interface can9 "${dbc}" "${candump_log}")
+string(CONCAT count_csv_rows "${count_csv_header}"
+  "\"can0\",\"123\",1,\"StandardReading\"\n"
+  "\"can1\",\"123\",1,\"StandardReading\"\n"
+  "\"can1\",\"00000123\",1,\"ExtendedReading\"\n"
+  "\"can2\",\"123\",1,\"StandardReading\"\n")
+expect_replay("Count CSV separates recorded interfaces and identifier widths" 0 "${count_csv_rows}"
+  "^$" --frame-counts --csv --candump "${dbc}" "${candump_log}")
+expect_replay("Frame counts CSV with no matching interfaces" 0 "${count_csv_header}" "^$"
+  --frame-counts --csv --candump --interface can9 "${dbc}" "${candump_log}")
 execute_process(COMMAND "${REPLAY}" --frame-counts --candump --interface can1 --id 123 "${dbc}" -
   INPUT_FILE "${candump_log}"
   RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors TIMEOUT 3
@@ -97,6 +110,9 @@ file(WRITE "${count_short_log}" "(2.000000) can1 123#05\n(2.000001) can2 124#01\
 expect_replay("Frame counts validate an unselected frame before writing the report" 1 ""
   "count-short-frame[.]log:2: expected 2 payload bytes"
   --frame-counts --candump --interface can1 "${dbc}" "${count_short_log}")
+expect_replay("Frame counts CSV validates the entire input before writing the header" 1 ""
+  "count-short-frame[.]log:2: expected 2 payload bytes"
+  --frame-counts --csv --candump --interface can1 "${dbc}" "${count_short_log}")
 expect_replay("Interface requires candump input" 2 "" "--interface requires --candump"
   --interface can1 "${dbc}" "${log}")
 expect_replay("Interface name must be one token" 2 "" "invalid interface name for --interface"
@@ -120,7 +136,7 @@ foreach(invalid_id IN ITEMS 23 800 20000000 GGG)
   expect_replay("Invalid ID ${invalid_id}" 2 "" "." --id "${invalid_id}" "${dbc}" "${log}")
 endforeach()
 expect_replay("Missing ID operand" 2 "" "." --id)
-foreach(other_mode IN ITEMS --physical --csv --aggregate)
+foreach(other_mode IN ITEMS --physical --aggregate)
   expect_replay("Frame counts with ${other_mode}" 2 "" "--frame-counts cannot be combined"
     --frame-counts "${other_mode}" "${dbc}" "${log}")
 endforeach()
