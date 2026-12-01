@@ -2,6 +2,8 @@
 #include "dbc/dbc_parser.h"
 #include "v2c/v2c_transcoder.h"
 
+#include <boost/multiprecision/cpp_bin_float.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -258,6 +260,18 @@ Database load_database(const char* path, can::v2c_transcoder* transcoder) {
     return db;
 }
 
+std::string format_physical_value(double value) {
+    if (!std::isfinite(value)) {
+        throw std::runtime_error("DBC scaling produced a non-finite value");
+    }
+    std::array<char, 64> text;
+    const auto result = std::to_chars(text.data(), text.data() + text.size(), value);
+    if (result.ec != std::errc{}) {
+        throw std::runtime_error("could not format a physical signal value");
+    }
+    return std::string{text.data(), result.ptr};
+}
+
 template <typename T>
 bool parse_number(std::string_view value, T& number, int base) {
     const auto* end = value.data() + value.size();
@@ -317,15 +331,24 @@ void print_frame_counts(const Database& db, const FrameCounts& counts) {
 
 std::string physical_value(double raw, const EngineeringScale& scaling) {
     const double value = std::fma(raw, scaling.factor, scaling.offset);
-    if (!std::isfinite(value)) {
-        throw std::runtime_error("DBC scaling produced a non-finite value");
+    return format_physical_value(value);
+}
+
+template <typename Integer>
+std::string physical_value(Integer raw, const EngineeringScale& scaling) {
+    constexpr auto significand_bits = std::numeric_limits<double>::digits;
+    const auto bits = static_cast<std::uint64_t>(raw);
+    const auto magnitude = std::cmp_less(raw, 0) ? std::uint64_t{0} - bits : bits;
+    const auto bit_width = static_cast<int>(std::bit_width(magnitude));
+    if (bit_width <= significand_bits + std::countr_zero(magnitude)) {
+        return physical_value(static_cast<double>(raw), scaling);
     }
-    std::array<char, 64> text;
-    const auto result = std::to_chars(text.data(), text.data() + text.size(), value);
-    if (result.ec != std::errc{}) {
-        throw std::runtime_error("could not format a physical signal value");
-    }
-    return std::string{text.data(), result.ptr};
+
+    // Keep the integer and the scaled product precise through the offset.
+    using ScaledValue = boost::multiprecision::number<
+        boost::multiprecision::cpp_bin_float<128, boost::multiprecision::digit_base_2>>;
+    const ScaledValue scaled = ScaledValue{raw} * scaling.factor + scaling.offset;
+    return format_physical_value(scaled.convert_to<double>());
 }
 
 void write_csv_string(std::string_view value) {
@@ -515,14 +538,12 @@ void replay(const Database& db, const char* path, bool physical, bool candump, b
             }
             const auto& signal = msg.signals[i];
             const auto raw = *values[i];
-            const auto signed_value = std::bit_cast<std::int64_t>(raw);
-            const bool is_signed = signal.codec.sign_type() == '-';
             std::string value;
             std::string_view unit;
             if (physical && signal.scaling) {
-                value = physical_value(
-                    is_signed ? static_cast<double>(signed_value) : static_cast<double>(raw),
-                    *signal.scaling);
+                value = signal.codec.sign_type() == '-'
+                    ? physical_value(std::bit_cast<std::int64_t>(raw), *signal.scaling)
+                    : physical_value(raw, *signal.scaling);
                 unit = signal.scaling->unit;
             }
             if (csv) {

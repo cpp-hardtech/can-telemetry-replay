@@ -186,6 +186,47 @@ if(NOT result STREQUAL "0" OR NOT output STREQUAL expected OR NOT errors STREQUA
   message(FATAL_ERROR "Physical CSV replay from stdin exit=${result}\nExpected:\n${expected}\nActual:\n${output}\nStderr:\n${errors}")
 endif()
 
+set(clock_dbc "${CMAKE_CURRENT_BINARY_DIR}/physical-clock.dbc")
+set(clock_log "${CMAKE_CURRENT_BINARY_DIR}/physical-clock.log")
+file(WRITE "${clock_dbc}" [=[
+BS_:
+BU_: Sender Receiver
+BO_ 291 Clock: 8 Sender
+ SG_ SinceReference : 0|64@1+ (1,-1700000000000000000) [0|1000000] "ns" Receiver
+BO_ 292 SignedClock: 8 Sender
+ SG_ BeforeReference : 0|64@1- (1,1700000000000000000) [-1000000|0] "ns" Receiver
+BO_ 293 ExactClock: 8 Sender
+ SG_ Ticks : 0|64@1+ (1.5,-1e-30) [0|1e30] "ns" Receiver
+]=])
+file(WRITE "${clock_log}" "0 123 01002A36FE9C9717\n1 124 FFFFD5C9016368E8\n2 125 0200000000002000\n")
+set(clock_text [=[0 123 Clock.SinceReference=1 ns
+1 124 SignedClock.BeforeReference=-1 ns
+2 125 ExactClock.Ticks=13510798882111490 ns
+]=])
+set(clock_csv_rows [=["0","ms","","123","Clock","SinceReference",1,"ns"
+"1","ms","","124","SignedClock","BeforeReference",-1,"ns"
+"2","ms","","125","ExactClock","Ticks",13510798882111490,"ns"
+]=])
+foreach(format IN ITEMS text csv)
+  if(format STREQUAL "csv")
+    set(format_args --csv)
+    set(expected "${csv_header}${clock_csv_rows}")
+  else()
+    set(format_args)
+    set(expected "${clock_text}")
+  endif()
+  execute_process(
+    COMMAND "${REPLAY}" --physical ${format_args} "${clock_dbc}" "${clock_log}"
+    RESULT_VARIABLE result
+    OUTPUT_VARIABLE output
+    ERROR_VARIABLE errors
+    TIMEOUT 3
+  )
+  if(NOT result STREQUAL "0" OR NOT output STREQUAL expected OR NOT errors STREQUAL "")
+    message(FATAL_ERROR "Physical clock ${format} replay exit=${result}\nExpected:\n${expected}\nActual:\n${output}\nStderr:\n${errors}")
+  endif()
+endforeach()
+
 if(EXISTS "/dev/full")
   execute_process(
     COMMAND "${REPLAY}" --csv "${EXAMPLES}/example.dbc" "${EXAMPLES}/replay.log"
